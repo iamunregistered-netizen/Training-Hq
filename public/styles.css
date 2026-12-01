@@ -140,3 +140,34 @@
 /* polish: keep pill buttons on one line; compact swap button in the exercise header */
 .restpill-actions button{white-space:nowrap}
 .exercisehead [data-swap]{padding:6px 10px;min-width:0}
+
+/* ---- batch 2: notes, RPE hint, session bar, add exercise, nudge ---- */
+.exnote{margin:8px 0 0;border:1px dashed var(--line);border-radius:12px;padding:6px 10px}
+.exnote summary{cursor:pointer;font-size:12px;color:var(--muted);list-style:none}
+.exnote summary::-webkit-details-marker{display:none}
+.exnote-preview{color:var(--text)}
+.exnote textarea{width:100%;margin-top:6px;min-height:0;resize:vertical}
+.rpehint{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0;padding:8px 10px;border-radius:12px;font-size:12px;background:var(--panel2);border:1px solid var(--line)}
+.rpehint.up{border-color:#4db380}.rpehint.hold{border-color:#d9a65a}
+.rpehint .btn{padding:5px 10px;font-size:12px;white-space:nowrap}
+.sessionbar{display:flex;align-items:center;gap:10px;margin:0 0 10px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}
+.sessionbar strong{font-size:18px;font-variant-numeric:tabular-nums}
+.addex{margin:12px 0}
+.addex-form{margin-top:10px;padding:12px;border:1px solid var(--accent);border-radius:12px;background:var(--panel2)}
+.addex-form input{width:100%}
+.nudge{margin:0 0 12px;padding:12px 14px;border:1px solid #d9a65a;border-radius:14px;background:#2a2416;font-size:13px}
+/* ---- batch 2: weekly review + detail charts ---- */
+.reviewgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.reviewgrid>div{text-align:center;padding:8px 4px;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}
+.reviewgrid strong{display:block;font-size:17px}
+.reviewgrid small{font-size:11px;color:var(--muted);font-weight:400}
+.reviewgrid span{font-size:10px;color:var(--muted)}
+.reviewgrid em{font-style:normal;font-weight:700}
+em.up{color:#8ce0b2}em.down{color:#e9a0a0}
+.reviewhead{margin:14px 0 6px;font-size:13px}
+.reviewlist{margin:0;padding-left:18px;font-size:13px}
+.reviewmissed{display:flex;flex-wrap:wrap;gap:8px}
+.reviewmissed span{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--line);border-radius:10px;font-size:12px}
+.reviewmissed .btn{padding:3px 8px;font-size:11px}
+.trendsvg{width:100%;height:auto;display:block}
+.program-day-actions .btn:not(.full){white-space:nowrap}

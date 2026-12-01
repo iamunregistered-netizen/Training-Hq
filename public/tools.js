@@ -315,6 +315,11 @@
       const pres = card.querySelector('.prescription');
       if (pres) pres.insertAdjacentHTML('beforeend', ` · <span class="swapped-tag">swapped for ${esc(card.dataset.swappedFrom)}</span>`);
     }
+    // persistent per-exercise note (cue / setup / injury)
+    const note = (state.exerciseNotes || {})[norm(card.dataset.name)];
+    const noteText = note && note.text ? note.text : '';
+    (card.querySelector('[data-swap-panel]') || head)?.insertAdjacentHTML('afterend',
+      `<details class="exnote"${noteText ? ' open' : ''}><summary>📝 Note<span class="exnote-preview">${noteText ? ': ' + esc(noteText.slice(0, 48)) : ''}</span></summary><textarea data-exnote rows="2" maxlength="400" placeholder="Cue, setup or injury note — shown every time you do this exercise">${esc(noteText)}</textarea></details>`);
     if (card.dataset.run === '1') return;
     // last time
     const last = lastSession(card.dataset.name, logDateValue());
@@ -322,11 +327,14 @@
     if (anchor && last) {
       anchor.insertAdjacentHTML('beforebegin',
         `<div class="lasttime"><span>Last time · ${esc(fmtDate(last.date))}: <strong>${esc(last.sets.map(fmtSet).join(' · '))}</strong></span><button type="button" class="btn ghost" data-use-last>Use these</button></div>`);
+      const adv = rpeAdvice(last, (activeWorkout.items || []).find(it => it.name === card.dataset.name));
+      if (adv) anchor.insertAdjacentHTML('beforebegin',
+        `<div class="rpehint ${adv.kind}"><span>${esc(adv.text)}</span><button type="button" class="btn ghost" data-use-weight="${adv.weight}">Use ${adv.weight} kg</button></div>`);
     }
     // plates
     const add = card.querySelector('[data-addset]');
     if (add && card.querySelector('.setrow [data-field=weight]')) {
-      add.insertAdjacentHTML('afterend', '<button type="button" class="btn ghost plates-btn" data-plates>⚖ Plates</button><div class="platepanel hidden" data-plate-panel></div>');
+      add.insertAdjacentHTML('afterend', '<button type="button" class="btn ghost plates-btn" data-warm>🔥 Warm-up</button><button type="button" class="btn ghost plates-btn" data-plates>⚖ Plates</button><div class="platepanel hidden" data-warm-panel></div><div class="platepanel hidden" data-plate-panel></div>');
     }
   }
   function enhanceWorkoutModal() {
@@ -338,7 +346,14 @@
       if (to && norm(to) !== norm(orig)) doSwap(card, to, 'stored');
     });
     list.querySelectorAll('.exercise').forEach(enhanceCard);
-    list.addEventListener('input', e => refreshPlatePanel(e.target.closest('.exercise')));
+    startSessionUI(list);
+    addExerciseBox(list);
+    list.addEventListener('input', e => {
+      const c = e.target.closest('.exercise');
+      refreshPlatePanel(c); refreshWarmPanel(c);
+      if (e.target.matches && e.target.matches('[data-exnote]')) { const pv = c.querySelector('.exnote-preview'); if (pv) pv.textContent = e.target.value.trim() ? ': ' + e.target.value.trim().slice(0, 48) : ''; }
+    });
+    list.addEventListener('change', e => { if (e.target.matches && e.target.matches('[data-exnote]')) saveNote(e.target.closest('.exercise')); });
     list.addEventListener('click', e => {
       const card = e.target.closest('.exercise');
       if (!card) return;
@@ -349,7 +364,10 @@
         refreshPlatePanel(card);
         return;
       }
-      if (e.target.closest('[data-addset]')) setTimeout(() => refreshPlatePanel(card), 0);
+      if (e.target.closest('[data-warm]')) { card.querySelector('[data-warm-panel]').classList.toggle('hidden'); refreshWarmPanel(card); return; }
+      const uw = e.target.closest('[data-use-weight]');
+      if (uw) { setWeights(card, num(uw.dataset.useWeight)); return; }
+      if (e.target.closest('[data-addset]')) setTimeout(() => { refreshPlatePanel(card); refreshWarmPanel(card); }, 0);
       if (e.target.closest('[data-swap]')) { toggleSwapPanel(card); return; }
       const go = e.target.closest('[data-swap-go]');
       if (go) {
@@ -365,6 +383,7 @@
     if (!b) return;
     setTimeout(() => {
       if (!b.classList.contains('checked')) return;
+      noteTick();
       prepAudio();
       const card = b.closest('.exercise');
       let rests = [];
@@ -391,8 +410,8 @@
     }
     return t;
   }
-  function detectPRs(before, added) {
-    const after = prTable(state.logs);
+  function detectPRs(before, added, afterTable) {
+    const after = afterTable || prTable(state.logs);
     const out = [];
     const seen = new Set(added.map(l => norm(l.exercise)).filter(Boolean));
     seen.forEach(k => {
@@ -418,8 +437,10 @@
       return `<details class="record"><summary><span>${esc(e.name)}</span><strong>${r2(e.bestW.w)} kg</strong></summary><div class="record-body">` +
         `<div class="muted small">Heaviest: <strong>${r2(e.bestW.w)} kg × ${e.bestW.r}</strong> · ${esc(fmtDate(e.bestW.date))}</div>` +
         (e.bestE ? `<div class="muted small">Est. 1RM (Epley): <strong>${r1(e.bestE.v)} kg</strong> from ${r2(e.bestE.w)} × ${e.bestE.r} · ${esc(fmtDate(e.bestE.date))}</div>` : '') +
-        `<div class="repbests">${reps.map(r => `<span class="pill">${r} rep${r > 1 ? 's' : ''}: <strong>${r2(e.byReps[r].w)}</strong></span>`).join('')}</div></div></details>`;
+        `<div class="repbests">${reps.map(r => `<span class="pill">${r} rep${r > 1 ? 's' : ''}: <strong>${r2(e.byReps[r].w)}</strong></span>`).join('')}</div>` +
+        `<button type="button" class="btn ghost" style="margin-top:10px" data-ex-detail="${esc(e.name)}">📈 Charts &amp; history</button></div></details>`;
     }).join('');
+    el.querySelectorAll('[data-ex-detail]').forEach(b => b.onclick = () => openExerciseDetail(b.dataset.exDetail));
   }
 
   /* ───────────── 7. calendar heatmap + streaks ───────────── */
@@ -618,6 +639,7 @@
     $('toolKeepAwake').checked = !!c.keepAwake;
     $('toolSound').checked = !!c.sound;
     updatePlateTool();
+    updateBackupUI(); updateInstallUI();
   }
   function updatePlateTool() {
     const out = $('plateOut'), t = num($('plateTarget')?.value);
@@ -637,7 +659,297 @@
     $('plateTarget').addEventListener('input', updatePlateTool);
     $('bwAdd')?.addEventListener('click', () => { if (addBodyEntry($('bwDate').value, $('bwKg').value)) { $('bwKg').value = ''; renderBodyLog(); toast('Bodyweight saved'); } });
     $('mvWeek')?.addEventListener('change', renderMuscleVolume);
+    $('wrWeek')?.addEventListener('change', renderWeeklyReview);
+    $('nudgeBackup')?.addEventListener('click', () => exportJSON());
+    $('nudgeLater')?.addEventListener('click', () => { setCfg({ nudgeUntil: Date.now() + 7 * DAY_MS }); updateBackupUI(); });
+    $('exportNow')?.addEventListener('click', () => exportJSON());
+    $('installApp')?.addEventListener('click', async () => { if (!deferredInstall) return; deferredInstall.prompt(); try { await deferredInstall.userChoice; } catch (e) { /* ignored */ } deferredInstall = null; updateInstallUI(); });
     $('mvMetric')?.addEventListener('change', renderMuscleVolume);
+  }
+
+
+  /* ───────────── setCfg ───────────── */
+  const setCfg = patch => { state.settings = { ...(state.settings || {}), ...patch }; save(); };
+
+  /* ───────────── 1 (batch 2). warm-up sets ───────────── */
+  function loadable(x) {
+    const c = cfg(), ps = c.plates.filter(p => p > 0);
+    if (!ps.length) return r2(x);
+    const step = 2 * Math.min(...ps);
+    return Math.max(c.barKg, r2(c.barKg + Math.round((x - c.barKg) / step) * step));
+  }
+  function warmupSets(work, reps) {
+    const c = cfg();
+    if (!(work > c.barKg + 1e-9)) return [];
+    const raw = [[c.barKg, 8], [loadable(work * 0.5), 5], [loadable(work * 0.7), 3], [loadable(work * 0.85), 2]];
+    if (reps > 0 && reps <= 5 && work >= 100) raw.push([loadable(work * 0.92), 1]);
+    const out = [];
+    raw.forEach(([w, r]) => { if (w < work - 1e-9 && (!out.length || w > out[out.length - 1][0] + 1e-9)) out.push([w, r]); });
+    return out;
+  }
+  function refreshWarmPanel(card) {
+    const panel = card?.querySelector('[data-warm-panel]');
+    if (!panel || panel.classList.contains('hidden')) return;
+    const rows = [...card.querySelectorAll('.setrow')];
+    const wOf = r => num(r.querySelector('[data-field=weight]')?.value);
+    const ws = rows.map(wOf).filter(w => w > 0);
+    if (!ws.length) { panel.innerHTML = '<div class="muted small">Enter a working weight first.</div>'; return; }
+    const work = Math.max(...ws), c = cfg();
+    const reps = num(rows.find(r => wOf(r) === work)?.querySelector('[data-field=reps]')?.value);
+    const sets = warmupSets(work, reps);
+    panel.innerHTML = !sets.length
+      ? `<div class="muted small">${r2(work)} kg is at or below the ${c.barKg} kg bar — no warm-up needed.</div>`
+      : `<div class="muted small">Working set: <strong>${r2(work)} kg${reps ? ' × ' + reps : ''}</strong></div>` +
+        sets.map(([w, r]) => { const b = plateBreakdown(w, c.barKg, c.plates); return `<div class="plateline"><strong>${r2(w)} kg × ${r}</strong> <span class="muted">${b && !b.below ? (b.used.length ? fmtPlates(b.used) + ' per side' : 'bar only') : ''}</span></div>`; }).join('') +
+        '<div class="muted small" style="margin-top:4px">Reference only — warm-up sets are not logged.</div>';
+  }
+
+  /* ───────────── 2 (batch 2). add an exercise to today's session ───────────── */
+  function addExerciseBox(list) {
+    if ($('addExBox')) return;
+    ensureLibraryDatalist();
+    list.insertAdjacentHTML('afterend',
+      '<div id="addExBox" class="addex"><button type="button" class="btn full" data-addex-open>＋ Add an exercise to this session</button>' +
+      '<div class="addex-form hidden"><div class="field"><label>Exercise</label><input type="text" data-addex-name list="thqLibrary" placeholder="Type or pick an exercise" autocomplete="off"></div>' +
+      '<div class="formgrid"><div class="field"><label>Sets</label><input type="number" data-addex-sets min="1" max="12" value="3" inputmode="numeric"></div><div class="field"><label>Reps</label><input data-addex-reps value="10"></div></div>' +
+      '<label class="switchrow"><span>Also add it to this week\'s plan</span><input type="checkbox" data-addex-plan></label>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-addex-go>Add</button><button type="button" class="btn ghost" data-addex-cancel>Cancel</button></div></div></div>');
+    const box = $('addExBox'), form = box.querySelector('.addex-form');
+    box.addEventListener('click', e => {
+      if (e.target.closest('[data-addex-open]')) { form.classList.toggle('hidden'); box.querySelector('[data-addex-name]').focus(); return; }
+      if (e.target.closest('[data-addex-cancel]')) { form.classList.add('hidden'); return; }
+      if (!e.target.closest('[data-addex-go]')) return;
+      const name = box.querySelector('[data-addex-name]').value.trim();
+      if (!name) { toast('Choose or type an exercise'); return; }
+      if (activeWorkout.items.some(it => norm(it.name) === norm(name))) { toast(name + ' is already in this session'); return; }
+      const sets = Math.max(1, Math.min(12, Math.round(num(box.querySelector('[data-addex-sets]').value) || 3)));
+      const item = { name, role: 'accessory', sets, reps: box.querySelector('[data-addex-reps]').value.trim() || '10', unitType: 'reps', loadKg: 0, loadIncrementKg: 0, pct: 0, restTimes: '', durationSeconds: 0, progressiveRamp: false, setScheme: [], supersetGroup: '' };
+      if (box.querySelector('[data-addex-plan]').checked) { const plan = mutableDayPlan(activeWorkout.day, logWeek()); plan.items = plan.items || []; plan.items.push({ ...item }); }
+      if (!(state.exerciseLibrary || []).some(x => norm(x) === norm(name))) state.exerciseLibrary.push(name);
+      save();
+      activeWorkout.items.push(item);
+      const tpl = document.createElement('template');
+      tpl.innerHTML = workoutItemHTML(item, activeWorkout.items.length - 1).trim();
+      const nc = tpl.content.firstElementChild;
+      list.appendChild(nc);
+      bindWorkoutCard(nc); enhanceCard(nc);
+      form.classList.add('hidden');
+      box.querySelector('[data-addex-name]').value = '';
+      nc.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      toast(name + ' added to this session');
+    });
+  }
+
+  /* ───────────── 3 (batch 2). persistent exercise notes ───────────── */
+  function saveNote(card) {
+    const ta = card?.querySelector('[data-exnote]');
+    if (!ta) return;
+    const key = norm(card.dataset.name), text = ta.value.trim();
+    state.exerciseNotes = state.exerciseNotes || {};
+    if (text) state.exerciseNotes[key] = { text, date: localISODate() }; else delete state.exerciseNotes[key];
+    save();
+  }
+
+  /* ───────────── 4 (batch 2). load suggestion from last session's RPE ───────────── */
+  function rpeAdvice(last, item) {
+    const sets = last.sets.filter(l => num(l.rpe) > 0 && num(l.weight) > 0);
+    if (!sets.length) return null;
+    const top = Math.max(...sets.map(l => num(l.weight)));
+    const worst = Math.max(...sets.map(l => num(l.rpe)));
+    const avg = sets.reduce((a, l) => a + num(l.rpe), 0) / sets.length;
+    const inc = num(item && item.loadIncrementKg) || num(state.rounding) || 2.5;
+    if (worst >= 9.5) return { kind: 'hold', weight: r2(top), text: `Last time hit RPE ${r1(worst)} — hold ${r2(top)} kg.` };
+    if (avg <= 7.5 && worst <= 8) return { kind: 'up', weight: r2(top + inc), text: `Last time averaged RPE ${r1(avg)} — try ${r2(top + inc)} kg (+${r2(inc)}).` };
+    return { kind: 'same', weight: r2(top), text: `Last time RPE ${r1(avg)} — repeat ${r2(top)} kg and aim for one more rep.` };
+  }
+  function setWeights(card, w) {
+    card.querySelectorAll('.setrow [data-field=weight]').forEach(i => { i.value = w; i.dispatchEvent(new Event('input', { bubbles: true })); });
+    toast('Set weights to ' + w + ' kg');
+  }
+
+  /* ───────────── 5 (batch 2). whole-session timer ───────────── */
+  const session = { start: 0, ticks: [], iv: 0 };
+  const clock = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + pad(m) : m) + ':' + pad(s % 60); };
+  function avgGap() {
+    const g = [];
+    for (let i = 1; i < session.ticks.length; i++) { const d = (session.ticks[i] - session.ticks[i - 1]) / 1000; if (d > 0 && d < 600) g.push(d); }
+    return g.length ? g.reduce((a, b) => a + b, 0) / g.length : 0;
+  }
+  function renderSession() {
+    const tm = $('sessTime'), mt = $('sessMeta');
+    if (!tm) return;
+    if (!session.start) { tm.textContent = '0:00'; mt.textContent = 'starts at your first set'; return; }
+    tm.textContent = clock((Date.now() - session.start) / 1000);
+    const n = session.ticks.length, g = avgGap();
+    mt.textContent = n + ' set' + (n > 1 ? 's' : '') + ' done' + (g ? ' · avg ' + clock(g) + ' between sets' : '');
+  }
+  function noteTick() { const now = Date.now(); if (!session.start) session.start = now; session.ticks.push(now); renderSession(); }
+  function sessionSeconds() { return session.start ? Math.round((Date.now() - session.start) / 1000) : 0; }
+  function endSession() { clearInterval(session.iv); session.iv = 0; session.start = 0; session.ticks = []; }
+  function startSessionUI(list) {
+    endSession();
+    $('sessionBar')?.remove();
+    list.insertAdjacentHTML('beforebegin', '<div class="sessionbar" id="sessionBar">⏱ <strong id="sessTime">0:00</strong><span class="muted small" id="sessMeta"></span></div>');
+    renderSession();
+    session.iv = setInterval(renderSession, 1000);
+  }
+
+  /* ───────────── 6 (batch 2). offer to raise a max after a strong set ───────────── */
+  function maxKeyFor(name) {
+    const n = norm(name), keys = Object.keys(state.maxes || {});
+    return keys.find(k => norm(k) === n) || (n.includes('front squat') ? 'Front squat' : n.includes('back squat') ? 'Back squat' : n.includes('snatch') ? 'Snatch' : n.includes('clean') ? 'Clean & jerk' : null);
+  }
+  function maxProposals(added) {
+    const best = {};
+    added.forEach(l => {
+      const w = num(l.weight), r = Math.round(num(l.reps));
+      if (!(w > 0) || r < 1 || r > 8) return;
+      const v = epley(w, r), k = norm(l.exercise);
+      if (!best[k] || v > best[k].v) best[k] = { v, w, r, name: l.exercise };
+    });
+    const out = [];
+    Object.values(best).forEach(b => {
+      const key = maxKeyFor(b.name), cur = key ? num(state.maxes[key]) : 0;
+      if (!key || !(cur > 0) || out.some(o => o.key === key)) return;
+      const est = roundWeight(b.v);
+      if (est >= cur * 1.01) out.push({ key, cur, est, from: `${r2(b.w)} × ${b.r}` });
+    });
+    return out;
+  }
+  function offerMaxUpdates(added) {
+    const props = maxProposals(added);
+    if (!props.length) return;
+    modal('Update your max?',
+      '<div class="notice">Today\'s sets suggest a higher max. Percentage-based loads are calculated from your maxes, so updating changes future weights.</div>' +
+      props.map((p, i) => `<label class="copy-day"><input type="checkbox" data-maxprop="${i}" checked><span>${esc(p.key)}</span><small class="muted">${p.cur} → <strong>${p.est} kg</strong> · from ${esc(p.from)}</small></label>`).join('') +
+      '<div class="muted small" style="margin-top:8px">Estimated 1RM (Epley), using sets of 8 reps or fewer.</div>',
+      [{ label: 'Not now', cls: 'btn ghost', action: closeModal },
+       { label: 'Update selected', cls: 'btn primary', action: () => {
+         const picked = [...document.querySelectorAll('[data-maxprop]:checked')].map(i => props[Number(i.dataset.maxprop)]);
+         picked.forEach(p => { state.maxes[p.key] = p.est; });
+         closeModal();
+         if (picked.length) { save(); render(); toast('Max updated: ' + picked.map(p => p.key + ' ' + p.est + ' kg').join(', ')); }
+       } }]);
+  }
+
+  /* ───────────── 7 (batch 2). weekly review ───────────── */
+  const hasSession = p => !!p && ((p.items || []).length > 0 || !!p.type);
+  function renderWeeklyReview() {
+    const sel = $('wrWeek'), box = $('weeklyReview');
+    if (!sel || !box) return;
+    const opts = weekOptions();
+    if (!sel.options.length) sel.innerHTML = opts.map(o => `<option value="${o.key}">${esc(o.label)}</option>`).join('');
+    const startKey = sel.value || opts[0].key, endKey = ymd(addDays(parseYmd(startKey), 6)), prevKey = ymd(addDays(parseYmd(startKey), -7)), prevEnd = ymd(addDays(parseYmd(prevKey), 6));
+    const isCurrent = startKey === opts[0].key;
+    const within = (a, b) => l => l.date && l.date >= a && l.date <= b && l.exercise;
+    const wk = (state.logs || []).filter(within(startKey, endKey)), pv = (state.logs || []).filter(within(prevKey, prevEnd));
+    if (!wk.length && !isCurrent) { box.innerHTML = '<div class="empty">No sessions logged that week.</div>'; return; }
+    const tot = L => ({ sets: L.reduce((a, l) => a + (num(l.sets) || 1), 0), t: L.reduce((a, l) => a + num(l.weight) * Math.max(0, num(l.reps)) * (num(l.sets) || 1) / 1000, 0) });
+    const a = tot(wk), b = tot(pv);
+    const freq = {}; wk.forEach(l => { freq[l.week] = (freq[l.week] || 0) + 1; });
+    const progWeek = Number(Object.keys(freq).sort((x, y) => freq[y] - freq[x])[0]) || activeWeek();
+    const planned = PLAN_DAYS.filter(d => (dayPlanForWeek(d, progWeek)?.items || []).length);
+    const logged = new Set(wk.map(l => l.day)), dates = new Set(wk.map(l => l.date));
+    const todayIdx = (new Date().getDay() + 6) % 7;
+    const missed = planned.filter(d => !logged.has(d) && (!isCurrent || PLAN_DAYS.indexOf(d) < todayIdx));
+    const before = prTable((state.logs || []).filter(l => l.date && l.date < startKey));
+    const prs = wk.length ? detectPRs(before, wk, prTable((state.logs || []).filter(l => l.date && l.date <= endKey))) : [];
+    const secs = [...new Map(wk.filter(l => num(l.sessionSec) > 0).map(l => [l.date, l.sessionSec])).values()];
+    const avgMin = secs.length ? Math.round(secs.reduce((x, y) => x + y, 0) / secs.length / 60) : 0;
+    const dl = (v, unit = '') => v ? `<em class="${v > 0 ? 'up' : 'down'}">${v > 0 ? '+' : '−'}${Math.abs(v)}${unit}</em>` : '';
+    box.innerHTML =
+      `<div class="reviewgrid"><div><strong>${dates.size}<small> / ${planned.length}</small></strong><span>sessions</span></div>` +
+      `<div><strong>${a.sets}</strong><span>sets ${dl(a.sets - b.sets)}</span></div>` +
+      `<div><strong>${r1(a.t)} t</strong><span>volume ${dl(r1(a.t - b.t), ' t')}</span></div>` +
+      `<div><strong>${avgMin ? avgMin + ' min' : '–'}</strong><span>avg session</span></div></div>` +
+      (prs.length ? `<h4 class="reviewhead">🏆 Personal records</h4><ul class="reviewlist">${prs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '') +
+      (missed.length ? `<h4 class="reviewhead">Planned but not logged</h4><div class="reviewmissed">${missed.map(d => `<span>${esc(d)}${isCurrent ? ` <button type="button" class="btn ghost" data-review-move="${d}">Move…</button>` : ''}</span>`).join('')}</div>` : (planned.length && dates.size >= planned.length ? '<div class="muted small" style="margin-top:8px">Every planned session was logged. 💪</div>' : ''));
+    box.querySelectorAll('[data-review-move]').forEach(btn => btn.onclick = () => openMoveDay(btn.dataset.reviewMove));
+  }
+
+  /* ───────────── 8 (batch 2). per-exercise detail ───────────── */
+  function exerciseSessions(name) {
+    const key = norm(name), by = {};
+    (state.logs || []).forEach(l => {
+      if (norm(l.exercise) !== key || !l.date) return;
+      const w = num(l.weight), r = Math.round(num(l.reps));
+      if (!(w > 0 && r > 0)) return;
+      const s = by[l.date] || (by[l.date] = { date: l.date, sets: [], top: 0, e1: 0, vol: 0 });
+      s.sets.push(l); s.top = Math.max(s.top, w); s.e1 = Math.max(s.e1, epley(w, r)); s.vol += w * r / 1000;
+    });
+    return Object.values(by).sort((x, y) => x.date.localeCompare(y.date));
+  }
+  function trendSVG(points, label, unit) {
+    if (points.length < 2) return `<div class="muted small">Log this exercise on at least two days to see ${esc(label.toLowerCase())}.</div>`;
+    const W = 330, H = 150, L = 36, R = 8, T = 10, B = 24, iw = W - L - R, ih = H - T - B;
+    const vals = points.map(p => p.v), lo = Math.min(...vals), hi = Math.max(...vals), pad_ = (hi - lo) * 0.15 || 1;
+    const y0 = lo - pad_, y1 = hi + pad_;
+    const t0 = parseYmd(points[0].date).getTime(), t1 = parseYmd(points[points.length - 1].date).getTime();
+    const pts = points.map(p => ({ ...p, x: L + (t1 === t0 ? iw / 2 : (parseYmd(p.date).getTime() - t0) / (t1 - t0) * iw), y: T + (y1 - p.v) / (y1 - y0) * ih }));
+    let grid = '';
+    for (let i = 0; i < 3; i++) { const v = y0 + (y1 - y0) * i / 2, y = T + ih - i / 2 * ih; grid += `<line x1="${L}" y1="${y}" x2="${W - R}" y2="${y}" stroke="#293953"/><text x="${L - 5}" y="${y + 3}" fill="#9aabc5" font-size="9" text-anchor="end">${r1(v)}</text>`; }
+    return `<svg class="trendsvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${grid}<polyline points="${pts.map(p => p.x + ',' + p.y).join(' ')}" fill="none" stroke="#8ce0b2" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>${pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="3.2" fill="#8ce0b2"><title>${p.date}: ${r1(p.v)} ${unit}</title></circle>`).join('')}<text x="${pts[0].x}" y="${H - 6}" fill="#9aabc5" font-size="9" text-anchor="start">${esc(pts[0].date.slice(5))}</text><text x="${pts[pts.length - 1].x}" y="${H - 6}" fill="#9aabc5" font-size="9" text-anchor="end">${esc(pts[pts.length - 1].date.slice(5))}</text></svg>`;
+  }
+  function openExerciseDetail(name) {
+    const ss = exerciseSessions(name), t = prTable(state.logs)[norm(name)];
+    const note = (state.exerciseNotes || {})[norm(name)];
+    const body =
+      `<div class="reviewgrid"><div><strong>${t ? r2(t.bestW.w) : '–'}</strong><span>heaviest kg</span></div><div><strong>${t && t.bestE ? r1(t.bestE.v) : '–'}</strong><span>est. 1RM</span></div><div><strong>${ss.length}</strong><span>sessions</span></div><div><strong>${ss.reduce((a, s) => a + s.sets.length, 0)}</strong><span>total sets</span></div></div>` +
+      `<div class="muted small" style="margin:8px 0">Counts towards <strong>${esc(muscleOf(name))}</strong>${note ? ' · 📝 ' + esc(note.text) : ''}</div>` +
+      '<h4 class="reviewhead">Estimated 1RM</h4>' + trendSVG(ss.filter(s => s.e1 > 0).map(s => ({ date: s.date, v: s.e1 })), 'Estimated 1RM', 'kg') +
+      '<h4 class="reviewhead">Heaviest set per session</h4>' + trendSVG(ss.map(s => ({ date: s.date, v: s.top })), 'Heaviest set', 'kg') +
+      '<h4 class="reviewhead">Volume per session</h4>' + trendSVG(ss.map(s => ({ date: s.date, v: s.vol })), 'Volume', 't') +
+      '<h4 class="reviewhead">Recent sessions</h4>' + [...ss].reverse().slice(0, 8).map(s => `<div class="plateline"><strong>${esc(fmtDate(s.date))}</strong> <span class="muted">${esc(s.sets.map(fmtSet).join(' · '))}</span></div>`).join('');
+    modal(name, body, [{ label: 'Close', cls: 'btn primary', action: closeModal }]);
+  }
+
+  /* ───────────── 9 (batch 2). backup nudge + install ───────────── */
+  const DAY_MS = 864e5;
+  function lastBackupMs() {
+    let t = 0;
+    try { if (typeof driveLastBackup === 'string' && driveLastBackup) t = Math.max(t, Date.parse(driveLastBackup) || 0); } catch (e) { /* not defined yet */ }
+    try { t = Math.max(t, Number(localStorage.getItem('trainingHQ_lastExport')) || 0); } catch (e) { /* storage unavailable */ }
+    return t;
+  }
+  const syncOn = () => { try { return !!localStorage.getItem('trainingHQ_syncKey'); } catch (e) { return false; } };
+  const sessionDays = () => new Set((state.logs || []).map(l => l.date).filter(Boolean)).size;
+  function updateBackupUI() {
+    const last = lastBackupMs(), age = last ? (Date.now() - last) / DAY_MS : Infinity, sync = syncOn();
+    const info = $('backupInfo'), nudge = $('backupNudge');
+    if (info) info.textContent = (last ? `Last backup: ${new Date(last).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} (${Math.floor(age)} day${Math.floor(age) === 1 ? '' : 's'} ago).` : 'You have not exported a backup from this device yet.') + (sync ? ' Cross-device sync is on.' : '');
+    if (!nudge) return;
+    const need = !sync && sessionDays() >= 3 && age > 14 && !(num(state.settings && state.settings.nudgeUntil) > Date.now());
+    nudge.classList.toggle('hidden', !need);
+    if (need && $('nudgeText')) $('nudgeText').textContent = last ? `It has been ${Math.floor(age)} days since your last backup.` : `You have logged ${sessionDays()} sessions and have not backed up yet.`;
+  }
+  let deferredInstall = null;
+  const standalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  function updateInstallUI() {
+    $('installApp')?.classList.toggle('hidden', !deferredInstall || standalone());
+    $('iosTip')?.classList.toggle('hidden', !(/iphone|ipad|ipod/i.test(navigator.userAgent) && !standalone()));
+  }
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; updateInstallUI(); });
+  window.addEventListener('appinstalled', () => { deferredInstall = null; updateInstallUI(); toast('Training HQ installed'); });
+
+  /* ───────────── 10 (batch 2). move a session to another day ───────────── */
+  function openMoveDay(src) {
+    const week = activeWeek(), todayIdx = (new Date().getDay() + 6) % 7, others = PLAN_DAYS.filter(d => d !== src);
+    const free = d => !hasSession(dayPlanForWeek(d, week));
+    const dflt = others.find(d => PLAN_DAYS.indexOf(d) >= todayIdx && free(d)) || others.find(free) || others[0];
+    modal('Move ' + src,
+      `<div class="notice">Move ${esc(src)}'s session (${esc(weekLabel(week))}) to another day. If that day already has a session, the two swap places. Only this week changes.</div>` +
+      `<div class="copy-days">${others.map(d => { const p = dayPlanForWeek(d, week), n = (p?.items || []).length; return `<label class="copy-day"><input type="radio" name="moveTarget" value="${d}"${d === dflt ? ' checked' : ''}><span>${d}</span><small class="muted">${n ? esc(p.type || 'Session') + ' · ' + n + ' exercise' + (n > 1 ? 's' : '') : 'rest day'}</small></label>`; }).join('')}</div>`,
+      [{ label: 'Cancel', cls: 'btn ghost', action: closeModal },
+       { label: 'Move', cls: 'btn primary', action: () => { const d = document.querySelector('input[name=moveTarget]:checked')?.value; if (!d) return; closeModal(); moveDay(src, d); } }]);
+  }
+  function moveDay(src, target) {
+    const week = activeWeek(), a = snapshotDay(src, week), b = snapshotDay(target, week), swapped = hasSession(b);
+    setDayPlan(target, week, a);
+    setDayPlan(src, week, swapped ? b : { type: '', description: '', items: [] });
+    save(); renderProgram(); renderWeeklyReview();
+    toastAction((swapped ? 'Swapped ' + src + ' and ' + target : 'Moved ' + src + ' → ' + target) + ' (' + weekLabel(week) + ')', 'Undo', () => {
+      setDayPlan(src, week, a); setDayPlan(target, week, b); save(); renderProgram(); renderWeeklyReview();
+    });
   }
 
   /* ───────────── wrappers around app.js ───────────── */
@@ -650,16 +962,18 @@
 
   const baseSaveWorkout = saveWorkout;
   saveWorkout = async function () {
-    const before = prTable(state.logs), start = state.logs.length;
+    const before = prTable(state.logs), start = state.logs.length, sec = sessionSeconds(); // closeModal() inside the base clears the timer
     const r = await baseSaveWorkout.apply(this, arguments);
     try {
       const added = state.logs.slice(start);
       if (added.length) {
+        if (sec > 0) { added.forEach(l => { l.sessionSec = sec; }); save(); }
         const prs = detectPRs(before, added);
         if (prs.length) {
           const shown = prs.slice(0, 3).join(' · ') + (prs.length > 3 ? ' · +' + (prs.length - 3) + ' more' : '');
           toastAction('🏆 New PR: ' + shown, 'View', () => navigate('progress'), 9000);
         }
+        offerMaxUpdates(added);
       }
     } catch (e) { console.error('Training HQ tools', e); }
     return r;
@@ -669,13 +983,14 @@
   closeModal = function () {
     baseCloseModal.apply(this, arguments);
     stopRest();
+    endSession();
     syncWake();
   };
 
   const baseRenderProgress = renderProgress;
   renderProgress = function () {
     const r = baseRenderProgress.apply(this, arguments);
-    try { renderRecords(); renderHeatmap(); renderMuscleVolume(); renderBodyLog(); } catch (e) { console.error('Training HQ tools', e); }
+    try { renderRecords(); renderHeatmap(); renderWeeklyReview(); renderMuscleVolume(); renderBodyLog(); } catch (e) { console.error('Training HQ tools', e); }
     return r;
   };
 
@@ -688,6 +1003,11 @@
         row.insertAdjacentHTML('beforeend', '<button class="btn" id="deloadProgramWeek" type="button">⧉ Deload copy</button>');
         $('deloadProgramWeek').onclick = openDeload;
       }
+      document.querySelectorAll('.program-day-actions').forEach(a => {
+        const day = a.querySelector('[data-editday]')?.dataset.editday;
+        if (day && a.querySelector('[data-copyday]') && !a.querySelector('[data-moveday]')) a.insertAdjacentHTML('beforeend', `<button type="button" class="btn ghost" data-moveday="${day}" aria-label="Move ${day} to another day">⇄ Move…</button>`);
+      });
+      document.querySelectorAll('[data-moveday]').forEach(b => b.onclick = () => openMoveDay(b.dataset.moveday));
       const lib = $('exerciseLibrary');
       if (lib) {
         lib.innerHTML = (state.exerciseLibrary || []).map(x => `<button type="button" class="pill pill-btn" data-muscle-ex="${esc(x)}" title="Change muscle group">${esc(x)} <small>· ${esc(muscleOf(x))}</small></button>`).join('');
@@ -704,10 +1024,26 @@
     return r;
   };
 
+  const baseRenderHome = renderHome;
+  renderHome = function () {
+    const r = baseRenderHome.apply(this, arguments);
+    try { updateBackupUI(); } catch (e) { console.error('Training HQ tools', e); }
+    return r;
+  };
+
+  const baseExportJSON = exportJSON;
+  exportJSON = function () {
+    const r = baseExportJSON.apply(this, arguments);
+    try { localStorage.setItem('trainingHQ_lastExport', String(Date.now())); } catch (e) { /* storage unavailable */ }
+    updateBackupUI();
+    return r;
+  };
+  if ($('exportJson')) $('exportJson').onclick = exportJSON; // app.js bound the original by reference
+
   bindToolSettings();
   renderToolSettings();
   if (typeof compressDashboardPanels === 'function') compressDashboardPanels(); // wraps the cards added in index.html
 
   // exposed for the browser tests
-  window.THQ = { cfg, plateBreakdown, fmtPlates, prTable, detectPRs, muscleOf, lastSession, startRest, stopRest, GROUPS, scaleItemForDeload, createDeloadWeek };
+  window.THQ = { cfg, plateBreakdown, fmtPlates, prTable, detectPRs, muscleOf, lastSession, startRest, stopRest, GROUPS, scaleItemForDeload, createDeloadWeek, warmupSets, rpeAdvice, maxProposals, moveDay, updateBackupUI, exerciseSessions };
 })();

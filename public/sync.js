@@ -16,7 +16,7 @@
     const m = {};
     state.programs.forEach(p => { p.id = p.id || uid(); m['program:' + p.id] = { kind: 'program', ...p }; });
     state.logs.forEach(l => { l.id = l.id || uid(); const { photoNote, ...r } = l; m['log:' + l.id] = { kind: 'log', ...r }; }); // photos stay on-device
-    m['settings:settings'] = { kind: 'settings', id: 'settings', maxes: state.maxes, profile: state.profile, rounding: state.rounding, weekLoads: state.weekLoads, checklists: state.checklists, progressionEngines: state.progressionEngines };
+    m['settings:settings'] = { kind: 'settings', id: 'settings', maxes: state.maxes, profile: state.profile, rounding: state.rounding, weekLoads: state.weekLoads, checklists: state.checklists, progressionEngines: state.progressionEngines, settings: state.settings, bodyLog: state.bodyLog, swaps: state.swaps, muscles: state.muscles, exerciseNotes: state.exerciseNotes };
     return m;
   }
 
