@@ -24,6 +24,10 @@ Loaded after `app.js`; it wraps `openWorkout`, `saveWorkout`, `closeModal`, `ren
 - **Plan:** Deload copy of a week. Tool settings (bar, plates, default rest, wake lock, sound) are in Settings.
 - **Also in `tools.js`:** warm-up ramp (reference only, not logged), add an exercise to a session, persistent exercise notes, RPE-based load suggestion, session timer (length stored on logs as `sessionSec`), offer to raise a max after a strong set, weekly review, per-exercise charts, backup nudge / install prompt, and **Move…** a session to another day (swaps if occupied; this week only).
 - Cross-device sync (`sync.js`) carries tool settings, bodyweight log, swaps, muscle tags and notes. They sync as part of the settings record, so the most recent edit wins.
+- **Logs are editable:** reopening a day restores the saved weight, reps, RPE and ticks (and treadmill fields) from the most recent saved date for that program / week / day, and loads that date. Saving replaces that session's earlier logs (same date) instead of adding copies; if a save fails the old logs are kept. Photos and session length are carried over.
+- **Pre-fill:** the log's boxes start from your most recent entry for each exercise (set by set), whatever week or weekday it was logged. Pre-filled numbers are never saved unless you tick a set or edit them. Treadmill fields are not pre-filled (they would be saved); a one-tap "Use these" fills them. Turn it off in Settings → Training tools (off = the older behaviour: last week's numbers on the same day, otherwise the plan).
+- **Date box:** choosing a date in the log shows what was saved on that date (and switches the week box to match), or pre-fills from the most recent earlier entry. If you have unsaved numbers it asks before replacing them.
+- **Startup day:** the app opens on today's weekday, and moves on at midnight if left open. Planning rows show supersets with the same colours and "SUPERSET n" labels as the workout dialog.
 - Log dates use the device's local date (`localISODate()`), not UTC.
 
 ## Checks
@@ -31,6 +35,8 @@ Loaded after `app.js`; it wraps `openWorkout`, `saveWorkout`, `closeModal`, `ren
     python3 tests/day-editor.e2e.py       # needs: pip install playwright && playwright install chromium
     python3 tests/training-tools.e2e.py   # tools.js features + local-date fix
     python3 tests/more-tools.e2e.py       # warm-ups, notes, RPE, weekly review, move session, backup nudge …
+    python3 tests/review-fixes.e2e.py     # restore/replace logs, startup day, plan supersets
+    python3 tests/prefill-and-dates.e2e.py # pre-fill from the most recent entry, date box
                                           # set CHROME=/path/to/chrome to use an existing browser
 
 Run both before deploying. The first would have caught the stray `</div>` that broke "Add exercise".
