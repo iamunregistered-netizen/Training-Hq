@@ -79,7 +79,9 @@ async def main():
         ok('weekly plan is a horizontally scrolling strip of 7 day cards in one row', lay['ox'] == 'auto' and lay['scrolls'] and lay['tops'] == 1 and lay['n'] == 7, lay)
         today = await pg.evaluate("dayName(new Date())")
         edge = f"(()=>{{const s={STRIP};return Math.round(s.querySelector('[data-day-card=\"'+DAY+'\"]').getBoundingClientRect().left-s.getBoundingClientRect().left)}})()"
-        ok('opens scrolled to today\'s card', abs(await pg.evaluate(edge.replace('DAY', repr(today)))) <= 6)
+        # the last card (Sunday) can never reach the left edge; it must instead be fully in view at the end of the strip
+        in_view = await pg.evaluate(r'''(day)=>{const s=document.querySelector('.program-day-strip'),c=s.querySelector('[data-day-card="'+day+'"]'),a=s.getBoundingClientRect(),b=c.getBoundingClientRect();const atEnd=s.scrollLeft>=s.scrollWidth-s.clientWidth-2;return atEnd&&b.left>=a.left-1&&b.right<=a.right+1}''', today)
+        ok('opens scrolled to today\'s card', abs(await pg.evaluate(edge.replace('DAY', repr(today)))) <= 6 or in_view)
         ok('today\'s chip is active and marked', await pg.evaluate(f"(()=>{{const b=document.querySelector('[data-jump-day=\"{today}\"]');return b.classList.contains('active')&&b.classList.contains('today')}})()"))
         ok('today\'s card is highlighted', await pg.evaluate(f"document.querySelector('[data-day-card=\"{today}\"]').classList.contains('today')"))
         target = 'Friday' if today != 'Friday' else 'Monday'

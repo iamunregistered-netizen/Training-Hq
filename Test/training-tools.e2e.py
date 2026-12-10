@@ -81,7 +81,7 @@ def seconds(txt):
     return (int(m.group(1) or 0) * 60 + int(m.group(2))) if m else None
 
 
-SEED = """(rows) => { const p = active().name; state.logs = rows.map((r, i) => ({id: 'seed' + i, timestamp: new Date(r.date + 'T12:00:00').getTime(), date: r.date, day: r.day || 'Thursday', week: 1, program: p, exercise: r.exercise, weight: r.weight, sets: 1, reps: r.reps, type: 'exercise', done: true})); save(); }"""
+SEED = """(rows) => { const p = active().name; state.logs = rows.map((r, i) => ({id: 'seed' + i, timestamp: new Date(r.date + 'T12:00:00').getTime(), date: r.date, day: r.day || 'Friday', week: 1, program: p, exercise: r.exercise, weight: r.weight, sets: 1, reps: r.reps, type: 'exercise', done: true})); save(); }"""
 
 
 async def main():
