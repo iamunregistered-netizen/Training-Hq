@@ -32,7 +32,7 @@
   const fmtDate = s => { try { return parseYmd(s).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }); } catch (e) { return s; } };
   const noon = () => { const t = new Date(); t.setHours(12, 0, 0, 0); return t; };
 
-  const DEFAULT_CFG = { barKg: 20, plates: [25, 20, 15, 10, 5, 2.5, 1.25], defaultRest: 90, keepAwake: true, sound: true };
+  const DEFAULT_CFG = { barKg: 20, plates: [25, 20, 15, 10, 5, 2.5, 1.25], defaultRest: 90, keepAwake: true, sound: true, prefillLast: true };
   const cfg = () => ({ ...DEFAULT_CFG, ...(state.settings || {}) });
   const logWeek = () => Math.max(1, Math.min(programWeekCount(), Number($('logWeek')?.value) || activeWeek()));
   const logDateValue = () => $('logDate')?.value || localISODate();
@@ -320,7 +320,15 @@
     const noteText = note && note.text ? note.text : '';
     (card.querySelector('[data-swap-panel]') || head)?.insertAdjacentHTML('afterend',
       `<details class="exnote"${noteText ? ' open' : ''}><summary>📝 Note<span class="exnote-preview">${noteText ? ': ' + esc(noteText.slice(0, 48)) : ''}</span></summary><textarea data-exnote rows="2" maxlength="400" placeholder="Cue, setup or injury note — shown every time you do this exercise">${esc(noteText)}</textarea></details>`);
-    if (card.dataset.run === '1') return;
+    if (card.dataset.run === '1') {
+      const lr = lastRun(card.dataset.name, logDateValue());
+      const at = card.querySelector('[data-runfield]')?.closest('.formgrid');
+      if (lr && at) {
+        const l = lr.log, bits = [num(l.duration) > 0 && l.duration + ' min', num(l.distance) > 0 && l.distance + ' km', num(l.speed) > 0 && l.speed + ' km/h', num(l.incline) > 0 && l.incline + '% incline'].filter(Boolean);
+        at.insertAdjacentHTML('beforebegin', `<div class="lasttime"><span>Last run · ${esc(fmtDate(lr.date))}: <strong>${esc(bits.join(' · '))}</strong></span><button type="button" class="btn ghost" data-use-last-run>Use these</button></div>`);
+      }
+      return;
+    }
     // last time
     const last = lastSession(card.dataset.name, logDateValue());
     const anchor = card.querySelector('.exercise-collapsible > .setline:not(.setrow)') || card.querySelector('.setrows');
@@ -345,10 +353,15 @@
       const to = state.swaps && state.swaps[swapKey(activeWorkout.program, logWeek(), activeWorkout.day, orig)];
       if (to && norm(to) !== norm(orig)) doSwap(card, to, 'stored');
     });
+    restoreLoggedValues(list);
+    list.querySelectorAll('.exercise').forEach(prefillCard);
     list.querySelectorAll('.exercise').forEach(enhanceCard);
+    prefillNote(list);
     startSessionUI(list);
+    $('logDate')?.addEventListener('change', () => onLogDateChange(list));
     addExerciseBox(list);
     list.addEventListener('input', e => {
+      if (e.target.closest && (e.target.closest('.setrow') || e.target.matches('[data-runfield]'))) list.dataset.dirty = '1';
       const c = e.target.closest('.exercise');
       refreshPlatePanel(c); refreshWarmPanel(c);
       if (e.target.matches && e.target.matches('[data-exnote]')) { const pv = c.querySelector('.exnote-preview'); if (pv) pv.textContent = e.target.value.trim() ? ': ' + e.target.value.trim().slice(0, 48) : ''; }
@@ -357,6 +370,12 @@
     list.addEventListener('click', e => {
       const card = e.target.closest('.exercise');
       if (!card) return;
+      if (e.target.closest('[data-setcheck]')) list.dataset.dirty = '1';
+      if (e.target.closest('[data-use-last-run]')) {
+        const lr = lastRun(card.dataset.name, logDateValue());
+        if (lr) { ['duration', 'distance', 'speed', 'incline'].forEach(k => { const i = card.querySelector(`[data-runfield="${k}"]`); if (i && num(lr.log[k]) > 0) { i.value = lr.log[k]; i.dispatchEvent(new Event('input', { bubbles: true })); } }); toast('Filled from ' + fmtDate(lr.date)); }
+        return;
+      }
       if (e.target.closest('[data-use-last]')) { useLastValues(card); return; }
       if (e.target.closest('[data-plates]')) {
         const p = card.querySelector('[data-plate-panel]');
@@ -638,6 +657,7 @@
     $('toolPlates').value = c.plates.join(', ');
     $('toolKeepAwake').checked = !!c.keepAwake;
     $('toolSound').checked = !!c.sound;
+    if ($('toolPrefill')) $('toolPrefill').checked = !!c.prefillLast;
     updatePlateTool();
     updateBackupUI(); updateInstallUI();
   }
@@ -653,7 +673,7 @@
     save_.onclick = () => {
       const plates = [...new Set(String($('toolPlates').value).split(/[,\s]+/).map(Number).filter(x => x > 0))].sort((a, b) => b - a);
       if (!plates.length) { toast('Enter at least one plate size'); return; }
-      state.settings = { ...(state.settings || {}), barKg: Math.max(0, num($('toolBarKg').value)), plates, defaultRest: Math.max(0, Math.round(num($('toolDefaultRest').value))), keepAwake: $('toolKeepAwake').checked, sound: $('toolSound').checked };
+      state.settings = { ...(state.settings || {}), barKg: Math.max(0, num($('toolBarKg').value)), plates, defaultRest: Math.max(0, Math.round(num($('toolDefaultRest').value))), keepAwake: $('toolKeepAwake').checked, sound: $('toolSound').checked, prefillLast: $('toolPrefill') ? $('toolPrefill').checked : true };
       save(); renderToolSettings(); toast('Tool settings saved');
     };
     $('plateTarget').addEventListener('input', updatePlateTool);
@@ -952,6 +972,169 @@
     });
   }
 
+
+  /* ───────────── saved numbers: restore when a workout is reopened, replace when it is re-saved ───────────── */
+  const rowIndexOf = l => { const m = /-(\d{1,2})$/.exec(String(l.id || '')); return m ? Number(m[1]) : -1; }; // saveWorkout ids end in the row number
+  function markExerciseState(card) {
+    const rows = [...card.querySelectorAll('.setrow')];
+    const allDone = rows.length > 0 && rows.every(r => r.querySelector('[data-setcheck]')?.classList.contains('checked'));
+    const ex = card.querySelector('[data-exdone]');
+    if (ex) ex.checked = allDone;
+    card.classList.toggle('exercise-done', allDone);
+    card.classList.add('is-expanded'); card.classList.remove('is-collapsed'); // show the numbers instead of hiding them
+    const tg = card.querySelector('[data-collapse-ex]');
+    if (tg) tg.textContent = 'Minimise';
+  }
+  function restoreCard(card, logs) {
+    if (card.dataset.run === '1') {
+      const l = logs[logs.length - 1];
+      ['duration', 'distance', 'speed', 'incline'].forEach(k => { const i = card.querySelector(`[data-runfield="${k}"]`); if (i && num(l[k]) > 0) i.value = l[k]; });
+      const ex = card.querySelector('[data-exdone]');
+      if (ex && l.done) { ex.checked = true; card.classList.add('exercise-done'); }
+      card.classList.add('is-expanded'); card.classList.remove('is-collapsed');
+      card.dataset.restored = '1';
+      return true;
+    }
+    const byIdx = new Map(), loose = [];
+    logs.forEach(l => { const i = rowIndexOf(l); if (i >= 0 && i < 25) byIdx.set(i, l); else loose.push(l); }); // a later save of the same row wins
+    let slot = 0;
+    loose.forEach(l => { while (byIdx.has(slot)) slot++; byIdx.set(slot, l); });
+    if (!byIdx.size) return false;
+    const maxI = Math.max(...byIdx.keys());
+    for (let guard = 0; card.querySelectorAll('.setrow').length <= maxI && guard < 25; guard++) {
+      const add = card.querySelector('[data-addset]');
+      if (!add) break;
+      add.click();
+    }
+    const rows = [...card.querySelectorAll('.setrow')];
+    byIdx.forEach((l, i) => {
+      const row = rows[i];
+      if (!row) return;
+      const put = (sel, v) => { const inp = row.querySelector(sel); if (inp) inp.value = num(v) > 0 ? v : ''; };
+      put('[data-field=weight]', l.weight);
+      put('[data-field=reps]', l.reps);
+      put('[data-field=metric]', l.metricValue);
+      put('[data-field=rpe]', l.rpe);
+      const b = row.querySelector('[data-setcheck]');
+      if (b) { b.classList.add('checked'); b.setAttribute('aria-pressed', 'true'); } // restored ticks must not start the rest timer
+    });
+    markExerciseState(card);
+    card.dataset.restored = '1';
+    return true;
+  }
+  function restoreLoggedValues(list, forcedDate) {
+    const prog = activeWorkout.program, day = activeWorkout.day;
+    const cards = [...list.querySelectorAll('.exercise')], names = new Set(cards.map(c => norm(c.dataset.name)));
+    let relevant = (state.logs || []).filter(l => (l.type || 'exercise') === 'exercise' && l.program === prog && l.day === day && l.date && names.has(norm(l.exercise)));
+    // opening a workout: the saved session for this week. choosing a date: whatever was saved on that date.
+    relevant = forcedDate ? relevant.filter(l => l.date === forcedDate) : relevant.filter(l => Number(l.week) === logWeek());
+    if (!relevant.length) return false;
+    const date = forcedDate || relevant.reduce((m, l) => (l.date > m ? l.date : m), '');
+    const onDate = relevant.filter(l => l.date === date);
+    let restored = 0;
+    cards.forEach(card => { const logs = onDate.filter(l => norm(l.exercise) === norm(card.dataset.name)); if (logs.length && restoreCard(card, logs)) restored++; });
+    if (!restored) return false;
+    if ($('logDate')) $('logDate').value = date; // saving now updates that session
+    const wk = Number(onDate[onDate.length - 1].week);
+    if (forcedDate && wk && $('logWeek')) $('logWeek').value = wk; // so a re-save replaces those logs
+    list.insertAdjacentHTML('beforebegin', `<div class="notice restorenote">Showing the numbers you saved on <strong>${esc(fmtDate(date))}</strong>${forcedDate && wk ? ' (Week ' + wk + ')' : ''}. Saving updates that session; it will not add a duplicate.</div>`);
+    return true;
+  }
+
+  /* ───────────── pre-fill from your most recent entry ───────────── */
+  // Rows are only saved when ticked or edited, so the pre-filled numbers become the rows' "original" values:
+  // opening the dialog and pressing Save can never log numbers you did not perform.
+  function prefillCard(card) {
+    if (!cfg().prefillLast || card.dataset.restored === '1' || card.dataset.run === '1' || card.dataset.prefilled) return false;
+    const last = lastSession(card.dataset.name, logDateValue());
+    if (!last || !last.sets.length) return false;
+    card.querySelectorAll('.setrow').forEach((row, i) => {
+      const src = last.sets[Math.min(i, last.sets.length - 1)];
+      const put = (sel, v, attr) => { const inp = row.querySelector(sel); if (!inp || !(num(v) > 0)) return; inp.value = v; row.dataset[attr] = String(v); };
+      put('[data-field=weight]', src.weight, 'originalWeight');
+      put('[data-field=reps]', src.reps, 'originalReps');
+      put('[data-field=metric]', src.metricValue, 'originalMetric');
+    });
+    card.dataset.prefilled = last.date;
+    return true;
+  }
+  function prefillNote(list) {
+    if (!list.querySelector('.exercise[data-prefilled]')) return;
+    list.insertAdjacentHTML('beforebegin', '<div class="notice restorenote prefillnote">Boxes are pre-filled with your most recent entry for each exercise (see "Last time"). Nothing is saved until you tick a set, edit a number or press Save.</div>');
+  }
+  // Treadmill fields are saved whenever they hold a value, so they are never pre-filled; one tap fills them instead.
+  function lastRun(exercise, before) {
+    const key = norm(exercise);
+    const had = l => norm(l.exercise) === key && l.date && l.date < before && (num(l.duration) > 0 || num(l.distance) > 0 || num(l.speed) > 0);
+    let date = '';
+    for (const l of state.logs || []) if (had(l) && l.date > date) date = l.date;
+    if (!date) return null;
+    const rows = (state.logs || []).filter(l => had(l) && l.date === date);
+    return { date, log: rows[rows.length - 1] };
+  }
+
+  /* ───────────── choosing another date in the log ───────────── */
+  function rebuildCard(card) {
+    const idx = activeWorkout.items.findIndex(it => it.name === card.dataset.name);
+    if (idx < 0) return card;
+    const item = activeWorkout.items[idx];
+    const tpl = document.createElement('template');
+    tpl.innerHTML = workoutItemHTML(item, idx).trim();
+    const nc = tpl.content.firstElementChild;
+    if (item.swappedFrom) nc.dataset.swappedFrom = item.swappedFrom;
+    card.replaceWith(nc);
+    bindWorkoutCard(nc);
+    return nc;
+  }
+  function applyDate(list, date) {
+    document.querySelectorAll('.restorenote').forEach(n => n.remove());
+    [...list.querySelectorAll('.exercise')].forEach(rebuildCard); // cards you removed stay removed; added ones stay
+    restoreLoggedValues(list, date);
+    list.querySelectorAll('.exercise').forEach(prefillCard);
+    list.querySelectorAll('.exercise').forEach(enhanceCard);
+    prefillNote(list);
+    startSessionUI(list);
+    list.dataset.dirty = '';
+  }
+  function onLogDateChange(list) {
+    const date = $('logDate')?.value;
+    if (!date) return;
+    document.querySelectorAll('[data-date-prompt]').forEach(n => n.remove());
+    if (list.dataset.dirty !== '1') { applyDate(list, date); return; }
+    list.insertAdjacentHTML('beforebegin', `<div class="notice restorenote" data-date-prompt>You have numbers you have not saved. Load the entries for <strong>${esc(fmtDate(date))}</strong> instead?<div class="btnrow" style="margin:8px 0 0"><button type="button" class="btn primary" data-date-load>Load that date</button><button type="button" class="btn ghost" data-date-keep>Keep what I typed</button></div></div>`);
+    const box = document.querySelector('[data-date-prompt]');
+    box.querySelector('[data-date-load]').onclick = () => { applyDate(list, $('logDate').value); };
+    box.querySelector('[data-date-keep]').onclick = () => box.remove();
+  }
+
+  // Saving the same session again must replace its earlier logs, otherwise every set would be counted twice.
+  function removeReplacedLogs() {
+    const list = $('workoutExercises');
+    if (!list || !activeWorkout) return [];
+    const date = $('logDate')?.value || localISODate(), week = logWeek(), prog = activeWorkout.program, day = activeWorkout.day;
+    const names = new Set([...list.querySelectorAll('.exercise')].map(c => norm(c.dataset.name)));
+    const removed = [];
+    state.logs = (state.logs || []).filter(l => {
+      const hit = (l.type || 'exercise') === 'exercise' && l.program === prog && l.day === day && Number(l.week) === week && l.date === date && names.has(norm(l.exercise));
+      if (hit) removed.push(l);
+      return !hit;
+    });
+    return removed;
+  }
+
+  /* ───────────── open on today's day (also after midnight / returning to the app) ───────────── */
+  let lastSeenDate = localISODate();
+  function checkDayRollover() {
+    const d = localISODate();
+    if (d === lastSeenDate) return;
+    lastSeenDate = d;
+    selectedDay = dayName(new Date());
+    try { renderHome(); } catch (e) { console.error('Training HQ tools', e); }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDayRollover(); });
+  window.addEventListener('focus', checkDayRollover);
+  window.addEventListener('pageshow', checkDayRollover);
+
   /* ───────────── wrappers around app.js ───────────── */
   const baseOpenWorkout = openWorkout;
   openWorkout = function () {
@@ -962,12 +1145,23 @@
 
   const baseSaveWorkout = saveWorkout;
   saveWorkout = async function () {
+    const backup = (state.logs || []).slice();
+    const removed = removeReplacedLogs(); // re-saving a session replaces it instead of duplicating it
     const before = prTable(state.logs), start = state.logs.length, sec = sessionSeconds(); // closeModal() inside the base clears the timer
-    const r = await baseSaveWorkout.apply(this, arguments);
+    let r;
+    try { r = await baseSaveWorkout.apply(this, arguments); } catch (e) { state.logs = backup; throw e; }
+    const added = state.logs.slice(start);
+    if (!added.length && removed.length) state.logs = backup; // nothing was saved: keep the old session untouched
     try {
-      const added = state.logs.slice(start);
       if (added.length) {
-        if (sec > 0) { added.forEach(l => { l.sessionSec = sec; }); save(); }
+        let touched = false;
+        added.forEach(l => {
+          const old = removed.filter(o => norm(o.exercise) === norm(l.exercise));
+          if (!l.photoNote) { const p = old.find(o => o.photoNote); if (p) { l.photoNote = p.photoNote; touched = true; } }
+          const secs = sec > 0 ? sec : num((old.find(o => num(o.sessionSec) > 0) || {}).sessionSec);
+          if (secs > 0) { l.sessionSec = secs; touched = true; }
+        });
+        if (touched) save();
         const prs = detectPRs(before, added);
         if (prs.length) {
           const shown = prs.slice(0, 3).join(' · ') + (prs.length > 3 ? ' · +' + (prs.length - 3) + ' more' : '');

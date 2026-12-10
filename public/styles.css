@@ -171,3 +171,10 @@ em.up{color:#8ce0b2}em.down{color:#e9a0a0}
 .reviewmissed .btn{padding:3px 8px;font-size:11px}
 .trendsvg{width:100%;height:auto;display:block}
 .program-day-actions .btn:not(.full){white-space:nowrap}
+
+/* ---- supersets on the planning overview (colours come from supersetPalette, same as the workout dialog) ---- */
+.program-exercise-row.superset-row{border-radius:9px;box-shadow:inset 4px 0 0 var(--ss-border,#8a72d6)}
+.program-exercise-row.superset-row .program-exercise-link{background:var(--ss-bg,#211d3b);border-color:var(--ss-border,#8a72d6);padding-left:12px}
+.program-exercise-row.superset-row .program-row-handle{border-color:var(--ss-border,#8a72d6)}
+.ss-badge{display:inline-block;font-size:9px;letter-spacing:.08em;background:var(--ss-tag,#493b78);color:var(--ss-text,#e6dcff);border-radius:6px;padding:2px 6px;margin-bottom:2px}
+.restorenote{margin:0 0 10px;font-size:12px}
